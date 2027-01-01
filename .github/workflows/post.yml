@@ -1,0 +1,26 @@
+name: BolehBeliMY autopost
+# One long run that hands over to the next one (see loop.sh). Stops when the plan is finished.
+on:
+  schedule:
+    - cron: '37 * * * *'   # only a backup, in case the chain ever breaks
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [plan.json, loop.sh, .github/workflows/post.yml]
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: threads
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: bash loop.sh
+        env:
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
