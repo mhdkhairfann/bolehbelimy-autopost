@@ -1,7 +1,7 @@
 """Posts due items from plan.json to Threads. GitHub runs it.
 --dry shows what is due without posting. --left says whether the plan still has posts to come.
 Late by over 3 hours = skipped. Compares with posts already on the profile, so nothing goes out twice.
-"image" = a file in photos/. "reply" = text (the product link) sent as the first reply."""
+"image" = a file in photos/. "reply" = text (the product link) sent as the first reply. "thread" = several texts, each sent under the one before."""
 import datetime as D,json,os,sys,time,urllib.error,urllib.parse,urllib.request
 from pathlib import Path
 ACCOUNT='bolehbelimy'      # refuses to post with any other account's token
@@ -26,13 +26,13 @@ def send(uid,p):
         if not x:raise
         print('photo not accepted, posting text only:',e);c=prepare(uid,p['text'])
     i=publish(uid,c);print('posted',p['at'],i,flush=True)
-    if p.get('reply'):
+    for r in ([p['reply']] if p.get('reply') else [])+p.get('thread',[]):
         for n in range(3):                 # only the preparing step is repeated, so a reply is never sent twice
-            try:c=prepare(uid,p['reply'],reply_to_id=i);break
+            try:c=prepare(uid,r,reply_to_id=i);break
             except Fail as e:
-                if n==2:raise Fail(f"LINK REPLY MISSING under {p['at']}, add it by hand: {p['reply']} ({e})")
-        try:print('replied',publish(uid,c),flush=True)
-        except Fail as e:raise Fail(f"CHECK THE LINK REPLY under {p['at']}: {p['reply']} ({e})")
+                if n==2:raise Fail(f"LINK REPLY MISSING under {p['at']}, add it by hand: {r} ({e})")
+        try:i=publish(uid,c);print('replied',i,flush=True)
+        except Fail as e:raise Fail(f"CHECK THE LINK REPLY under {p['at']}: {r} ({e})")
 def main(now=None):
     now=now or D.datetime.now(D.timezone(D.timedelta(hours=8))).replace(tzinfo=None)
     if '--left' in sys.argv:sys.exit(0 if now<=max(map(at,plan()))+LATE else 1)
