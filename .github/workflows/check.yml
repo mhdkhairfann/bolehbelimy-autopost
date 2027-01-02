@@ -1,0 +1,18 @@
+name: Check videos
+# Lets Threads load the coming videos without posting them, so a bad file shows up before its time.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['videos/**', '.github/workflows/check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 post.py --check
+        env:
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}

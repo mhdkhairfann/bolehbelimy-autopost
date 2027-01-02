@@ -1,11 +1,13 @@
 """Posts due items from plan.json to Threads. GitHub runs it.
 --dry shows what is due without posting. --left says whether the plan still has posts to come.
 Late by over 3 hours = skipped. Compares with posts already on the profile, so nothing goes out twice.
-"image" = a file in photos/. "reply" = text (the product link) sent as the first reply. "thread" = several texts, each sent under the one before."""
+"image" = a file in photos/. "reply" = text (the product link) sent as the first reply. "thread" = several texts, each sent under the one before.
+"video" = a file in videos/, sent as a swipe post: the video first, then "picture" from videos/. Always labelled made with AI.
+--check lets Threads load every file in videos/ without posting anything."""
 import datetime as D,json,os,sys,time,urllib.error,urllib.parse,urllib.request
 from pathlib import Path
 ACCOUNT='bolehbelimy'      # refuses to post with any other account's token
-API='https://graph.threads.net/v1.0/';WAIT=35;LATE=D.timedelta(hours=3);H=Path(__file__).resolve().parent
+API='https://graph.threads.net/v1.0/';WAIT=35;POLL=5;LATE=D.timedelta(hours=3);H=Path(__file__).resolve().parent
 class Fail(Exception):pass
 def call(path,post=False,**q):
     q['access_token']=os.environ['THREADS_TOKEN'].strip();b=urllib.parse.urlencode(q)
@@ -18,10 +20,27 @@ def at(p):return D.datetime.fromisoformat(p['at'])
 def prepare(uid,text,**x):
     c=call(f'{uid}/threads',True,**{'media_type':'TEXT','text':text,**x})['id'];time.sleep(WAIT);return c
 def publish(uid,c):return call(f'{uid}/threads_publish',True,creation_id=c)['id']
+def ready(c,secs):                     # Threads loads the file in the background; wait until it says finished
+    end=time.time()+secs
+    while True:
+        s=call(c,fields='status,error_message')
+        if s.get('status')=='FINISHED':return c
+        if s.get('status') in ('ERROR','EXPIRED') or time.time()>end:raise Fail(f"video not ready: {s.get('status')} {s.get('error_message','')}")
+        time.sleep(POLL)
+def swipe(uid,p):                      # nothing is public until publish(), so a failure here is simply tried again next round
+    r=os.environ.get('GITHUB_REPOSITORY');err=None
+    for base in (f'https://raw.githubusercontent.com/{r}/main/videos/',f'https://cdn.jsdelivr.net/gh/{r}@main/videos/'):
+        try:
+            kids=[call(f'{uid}/threads',True,media_type='VIDEO',video_url=base+p['video'],is_carousel_item='true')['id'],
+                  call(f'{uid}/threads',True,media_type='IMAGE',image_url=base+p['picture'],is_carousel_item='true')['id']]
+            for k in kids:ready(k,100)
+            return ready(call(f'{uid}/threads',True,media_type='CAROUSEL',children=','.join(kids),text=p['text'],is_made_with_ai='true')['id'],60)
+        except Fail as e:err=e;print('file host refused:',base,e,flush=True)
+    raise err
 def send(uid,p):
     x={}
     if p.get('image'):x={'media_type':'IMAGE','image_url':f"https://raw.githubusercontent.com/{os.environ.get('GITHUB_REPOSITORY')}/main/photos/{p['image']}"}
-    try:c=prepare(uid,p['text'],**x)
+    try:c=swipe(uid,p) if p.get('video') else prepare(uid,p['text'],**x)
     except Fail as e:
         if not x:raise
         print('photo not accepted, posting text only:',e);c=prepare(uid,p['text'])
@@ -38,6 +57,11 @@ def main(now=None):
     if '--left' in sys.argv:sys.exit(0 if now<=max(map(at,plan()))+LATE else 1)
     items=[p for p in plan() if D.timedelta(0)<=now-at(p)<=LATE]
     if '--dry' in sys.argv:print(now,*items,sep='\n');return
+    if '--check' in sys.argv:
+        me=call('me',fields='id,username')
+        if me['username'].lower()!=ACCOUNT:raise Fail('Wrong account')
+        for v in sorted((H/'videos').glob('*.mp4')):swipe(me['id'],{'text':'check','video':v.name,'picture':v.stem+'.jpg'});print('::notice::ready, not posted:',v.name,flush=True)
+        return
     manual=os.environ.get('GITHUB_EVENT_NAME') in ('workflow_dispatch','push')
     if not items and not manual:print('nothing due');return
     me=call('me',fields='id,username')
@@ -51,4 +75,6 @@ def main(now=None):
     for p in items[:2]:send(me['id'],p)    # at most two a run, so a late start is never a burst
 if __name__=='__main__':
     try:main()
-    except Fail as e:sys.exit(str(e))
+    except Fail as e:
+        if '--check' in sys.argv:print('::error::'+str(e).replace('\n',' '))
+        sys.exit(str(e))
